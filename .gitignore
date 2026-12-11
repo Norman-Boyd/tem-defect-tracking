@@ -1,0 +1,23 @@
+# Data and large files stay out of the repository
+/data/
+/figures/
+/reports/
+*.avi
+*.mp4
+*.mov
+*.tif
+*.tiff
+*.zarr/
+*.parquet
+*.npz
+*.npy
+
+# Review tool output
+defect_review.html
+results_*.zip
+
+# Python
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/

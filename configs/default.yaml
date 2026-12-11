@@ -1,0 +1,81 @@
+# Every tunable parameter lives here. Sections after `dev_clip` are the starting guesses
+# from PLAN.md; they are NOT tuned yet. Replace after looking at the dev clip and say why
+# in the commit message.
+
+dev_clip:
+  id: movie2_192k_224k   # PLAN.md had `id: NA`; NA is read as missing by pandas/yaml, so this id is
+                         # derived from the file name. Rename here and in data/ if you prefer another.
+  source_path: ~/defect-tracking/192k-224k_movie_2.avi
+  format: .avi
+  already_stabilized: false
+  frames: all            # or [start, end) (half-open) if only part of the file is the dev clip
+  crop: full             # or [y0, y1, x0, x1) (half-open) in px
+  nm_per_px: null        # NA in PLAN.md; unknown, analysis-only (stages 0-5 work in px)
+  s_per_frame: null      # NA in PLAN.md; the AVI's playback fps is not acquisition rate, so not used
+  material_temperature: null
+  notes: null
+
+paths:
+  data_root: data        # relative to the repo root
+
+# The dev clip is 2.3 GiB as uint8 and 9.2 GiB as float32 on a ~15 GiB machine: stages stream, never load it whole.
+memory:
+  min_available_gib: 2.0   # MemoryGuard interrupts a run if system MemAvailable drops below this
+
+# Stage 0. Wraps stabilization/tem_stabilize (rigid method first; patch only if drift is non-uniform).
+stabilize:
+  method: rigid
+  reference: 0
+  reference_mode: fixed  # fixed | sequential
+  smooth: true
+  smooth_window: 31
+  upsample_factor: 20
+  residual_blocks: [3, 3]   # grid for the block-wise (non-uniform drift) residual check
+  cross_check: true         # also estimate the other reference mode and report the trajectory difference
+
+montage:
+  n_frames: 4
+  percentile: [1, 99]    # shared display range across the montage frames
+
+# M1. Tuned on the dev clip (10 frames spread over the clip; `run_preprocess.py --compare`, numbers in the M1 checkpoint):
+#  - background: gaussian beat robust polynomials (order 2, 4) on background flatness in gray levels, ~3x and ~2x flatter.
+#  - normalize: local. The plan's single MAD per frame is ~3x the pixel noise here (it measures band edges and
+#    dislocation texture), and block sigma varies ~5x across a frame, so one global "4 sigma" means different
+#    things in the bright band and the dark dense region. A 32 px block median/MAD map cuts that spread to ~1.7x
+#    (checked on a block grid shifted from the one used to normalize). Risk: a dense defect cluster that fills a
+#    block raises that block's sigma and can hide itself; revisit against the M3 ground truth. `global` is kept.
+preprocess:
+  background: gaussian       # gaussian | poly
+  bg_sigma_px: 30            # ~10x the typical defect radius (defects are ~4-6 px across here)
+  poly_order: 2              # only used when background: poly
+  denoise_sigma_px: 1.0
+  temporal_median: false     # 3-frame median of the flattened frames; blurs fast motion, so off
+  normalize: local           # local | global | disk (disk: median / MAD within local_radius_px of each pixel; used by the POC, see configs/poc.yaml)
+  local_block_px: 32
+  local_smooth_blocks: 1.0
+  local_sigma_floor_frac: 0.25   # block sigma is floored at this fraction of the frame's median block sigma
+# M2. Plan defaults except detect.threshold_snr (4.0 -> 3.0), tuned on the dev clip with no ground truth yet, using the
+# negative control of scripts/detect_control.py (the same detector on -z: compact bright-in-original spots cannot be
+# defects). Kept detections per frame, +z / -z, on 8 sampled frames, by background brightness tercile:
+#   threshold 4.0   dark 2.2 / 19.8    middle 13.1 / 14.9    bright 38.5 / 2.8
+#   threshold 3.0   dark 17.8 / 69.5   middle 51.4 / 52.4    bright 117.6 / 20.6
+# In the bright third 3.0 triples the detections at a control ratio of 0.18 (0.07 at 4.0); in the dark and middle
+# thirds the control matches or exceeds the detections at every threshold, so no global threshold fixes them: those
+# detections are not trusted (each detection carries bg_gl, the local background in gray levels). Whether to make the
+# threshold depend on brightness is open (see the M2 checkpoint).
+detect:
+  min_sigma: 1.0
+  max_sigma: 6.0
+  num_sigma: 10
+  threshold_snr: 3.0          # peak z; the LoG threshold is threshold_snr / 2 (see detect.py)
+  min_distance_px: 2          # regional maxima of z
+  merge_radius_px: 2          # a regional maximum within this of a LoG hit is the same candidate
+  snap_radius_px: 2           # seeds move to the highest z within this radius
+  log_overlap: 0.5            # blob_log pruning of overlapping blobs
+  min_seed_depth: 2.25        # 0.75 * threshold_snr: weaker seeds are not segmented; seeds between this and min_snr
+                              # are segmented and rejected as low_snr, so near-threshold misses can be inspected
+segment:    {half_depth: 0.5, min_area_px: 6}
+filters:    {max_area_px: 2000, max_elongation: 4.0, max_len_px: 60, min_snr: 3.0}
+link:       {search_range_px: 5, max_gap: 3, iou_min: 0.1, cost_max: 0.9}
+events:     {eps_iou: 0.05, k_persist: 3}
+eval:       {iou_match: 0.3, dist_match_px: 3, tol_frames: 2}

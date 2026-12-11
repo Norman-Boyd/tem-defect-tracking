@@ -1,0 +1,477 @@
+<!doctype html>
+<!-- The review tool as one page (see scripts/build_review_html.py, which fills in the pack below). It does what scripts/correct.py does:
+     one outline at a time, one key per answer, the same answers. Nothing is sent anywhere: the answers stay in this browser and go back
+     as one zip file that the reviewer saves with Q. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Defect outline review</title>
+<style>
+  :root { --bg:#262930; --panel:#414851; --panel2:#2f343c; --text:#d1d2d4; --hi:#fff; --accent:#3a8fc9; --orange:#ff7a2e; --line:#1b1d22; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { display:flex; flex-direction:column; }
+  #header { flex:none; padding:10px 14px 8px; font-size:15px; min-height:3.4em; color:#e6e7e9; }
+  #header b { color:var(--hi); }
+  #main { flex:1; display:flex; min-height:0; }
+  #controls { width:296px; flex:none; padding:10px 12px; overflow:auto; border-right:1px solid var(--line); }
+  #viewport { flex:1; position:relative; background:#000; min-width:0; }
+  #cv { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+  #status { flex:none; display:flex; align-items:center; gap:10px; padding:4px 10px; font-size:12px; color:#9aa0a6; border-top:1px solid var(--line); }
+  #status .spacer { flex:1; }
+  button { font:inherit; color:var(--text); background:var(--panel); border:1px solid transparent; border-radius:3px; cursor:pointer; padding:3px 10px; }
+  button:hover { background:#4f5762; }
+  button.on { background:var(--accent); color:#fff; }
+  .tools { display:flex; gap:6px; margin-bottom:12px; }
+  .tools button { width:38px; height:34px; padding:0; display:flex; align-items:center; justify-content:center; }
+  .tools svg { width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .row { display:grid; grid-template-columns:78px 1fr; align-items:center; gap:6px; margin:8px 0; color:#c0c2c6; }
+  .row .val { display:flex; align-items:center; gap:5px; }
+  .row .val button { padding:2px 8px; }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  .sw { display:inline-block; width:18px; height:18px; border-radius:3px; vertical-align:middle; border:1px solid #0006; }
+  .num { min-width:2.2em; text-align:center; background:var(--panel2); border-radius:3px; padding:2px 6px; }
+  .legend { margin-top:18px; padding-top:12px; border-top:1px solid var(--line); font-size:13px; color:#b4b7bc; }
+  .legend div { margin:5px 0; display:flex; align-items:center; gap:8px; }
+  #overlay { position:fixed; inset:0; background:#000a; display:none; align-items:center; justify-content:center; z-index:10; padding:16px; }
+  #overlay.open { display:flex; }
+  .card { background:#2c3038; color:var(--text); border-radius:8px; max-width:780px; width:100%; max-height:92vh; overflow:auto; padding:20px 26px; box-shadow:0 8px 40px #000a; }
+  .card h2 { margin:0 0 6px; color:#fff; font-size:20px; } .card h3 { margin:18px 0 6px; color:#fff; font-size:15px; }
+  .card table { border-collapse:collapse; margin:6px 0; } .card td { padding:3px 14px 3px 0; vertical-align:top; }
+  .card kbd { background:var(--panel); border-radius:3px; padding:1px 6px; color:#fff; font:inherit; font-weight:600; }
+  .card input[type=text] { font:inherit; padding:6px 8px; width:100%; max-width:340px; border-radius:4px; border:1px solid #555; background:#1f2228; color:#fff; }
+  .card .go { background:var(--accent); color:#fff; padding:7px 22px; margin-top:10px; font-size:15px; }
+  .card .go[disabled] { opacity:.45; cursor:default; }
+  .card .small { color:#a9adb3; font-size:13px; }
+  .card p { margin:6px 0; }
+</style>
+</head>
+<body>
+<noscript><p style="padding:20px">This page needs JavaScript (it is switched off in this browser).</p></noscript>
+<div id="header">Loading&hellip;</div>
+<div id="main">
+  <div id="controls">
+    <div class="tools">
+      <button id="tPan" tabindex="-1" title="Move the picture (drag), zoom (scroll wheel)"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg></button>
+      <button id="tPaint" tabindex="-1" title="Paint (the same as pressing E)"><svg viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg></button>
+      <button id="tErase" tabindex="-1" title="Erase (X switches between paint and erase)"><svg viewBox="0 0 24 24"><path d="M8 20h11M5 15l8-9 6 6-6 8H8z"/><path d="M9 11l6 6"/></svg></button>
+      <button id="tReset" tabindex="-1" title="Fit the picture to the window"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v9h12v-9"/></svg></button>
+    </div>
+    <div class="row"><span>opacity:</span><div class="val"><input id="opacity" type="range" min="0" max="1" step="0.05" tabindex="-1"><span id="opVal" class="num"></span></div></div>
+    <div class="row"><span>label:</span><div class="val"><span id="lblSw" class="sw"></span><button id="lblDn" tabindex="-1">&minus;</button><span id="lblNum" class="num"></span><button id="lblUp" tabindex="-1">+</button><button id="lblNew" tabindex="-1" title="N">new</button></div></div>
+    <div class="row"><span>brush size:</span><div class="val"><input id="brush" type="range" min="1" max="40" step="1" tabindex="-1"><span id="brushVal" class="num"></span></div></div>
+    <div class="legend">
+      <div><span class="sw" style="background:#ff7a2e"></span> the outline to judge</div>
+      <div><span class="sw" style="background:#f4f4f4;opacity:.7"></span> other detections</div>
+      <div><span class="sw" style="background:#2f8cff"></span> stricter detector (reference)</div>
+    </div>
+  </div>
+  <div id="viewport"><canvas id="cv"></canvas></div>
+</div>
+<div id="status"><span id="msg">Loading&hellip;</span><span class="spacer"></span>
+  <button id="saveBtn" tabindex="-1" title="Q">Save results file</button><button id="helpBtn" tabindex="-1" title="How to review">?</button></div>
+<div id="overlay"><div class="card" id="card"></div></div>
+
+<script id="pack" type="application/json">/*__PACK__*/</script>
+<script>
+(() => {
+"use strict";
+const $ = id => document.getElementById(id);
+const PACK = JSON.parse($("pack").textContent);
+const S = PACK.crop_size, N = PACK.items.length;
+
+// ------------------------------------------------------------------ the same words, colours and actions as scripts/correct.py
+const ORANGE = "#ff7a2e";
+const PAINT = [ORANGE, "#3ddc84", "#e040fb", "#ffe14d", "#26c6da", "#ff5252", "#9ccc65", "#ab47bc", "#ffa726", "#5c6bc0", "#8d6e63", "#78909c"];
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const PAINT_RGB = PAINT.map(rgb), WHITE = rgb("#f4f4f4"), BLUE = rgb("#2f8cff");
+const labelHex = l => PAINT[(l - 1) % PAINT.length], labelRGB = l => PAINT_RGB[(l - 1) % PAINT_RGB.length];
+const ACTIONS = { a: "accept", d: "delete", e: "edit", s: "split", m: "add", u: "unsure" };
+const PAINT_ACTIONS = new Set(["edit", "split", "add"]);
+const COLUMNS = ["item_id", "action", "timestamp", "seconds", "reviewer", "mask_path", "list_hash"];
+const KEY_LINE = "A accept &nbsp; D not a defect &nbsp; E edit &nbsp; S split &nbsp; M add &nbsp; U unsure &nbsp;|&nbsp; , . other frames &nbsp; Backspace back &nbsp; Q save file";
+const HINTS = {
+  edit: "EDIT: paint the correct outline with the mouse. X switches between paint and erase, [ ] change the brush size. Enter saves, Esc starts over.",
+  split: "SPLIT: leave one defect orange and paint each other defect with its own label (N picks the next label). Enter saves, Esc starts over.",
+  add: "ADD: paint the missing defect with the new label (N picks another label for a second one). Enter saves, Esc starts over.",
+};
+const checkMask = (action, mask) => {          // null if the painting is a valid answer, else a one-line message (as correct.check_mask)
+  const used = new Set(); let above1 = false;
+  for (const v of mask) { if (v) { used.add(v); if (v > 1) above1 = true; } }
+  if (action === "edit" && used.size === 0) return "Nothing is painted. If this is not a defect, press D.";
+  if (action === "split" && used.size < 2) return "Paint each defect with its own label (N picks the next label), then press Enter.";
+  if (action === "add" && !above1) return "Paint the missing defect with the new label (not the orange one), then press Enter.";
+  return null;
+};
+
+// ------------------------------------------------------------------ state
+let items = [], i = 0, reviewer = "", rows = [], masks = {}, storageOK = true;
+const answered = new Map();                                // item_id -> latest action
+const st = { mode: null, tool: "pan", label: 1, brush: 3, opacity: 0.4, peek: 0, note: "" };
+let cur = null, work = null, t0 = 0, undo = [], redo = [], mouse = null, space = false, drag = null, overlayOpen = false, started = false;
+const view = { k: 1, tx: 0, ty: 0, fit: 1, fitted: true };     // fitted: the picture still fills the window (not zoomed or moved by hand)
+const KEY = "defect-review/" + PACK.list_hash;
+
+// ------------------------------------------------------------------ the pack
+const b64ToBytes = b64 => { const bin = atob(b64), out = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) out[k] = bin.charCodeAt(k); return out; };
+async function inflate(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+function parseItem(buf, id) {                              // layout: see scripts/build_review_html.py
+  const n = S * S, flags = buf[0], dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const u16 = off => { const a = new Uint16Array(n); for (let p = 0; p < n; p++) a[p] = dv.getUint16(off + 2 * p, true); return a; };
+  return { id, has: [!!(flags & 1), true, !!(flags & 2)], frames: [0, 1, 2].map(k => buf.subarray(4 + k * n, 4 + (k + 1) * n)),
+           focal: buf.subarray(4 + 3 * n, 4 + 4 * n), others: u16(4 + 4 * n), ref: u16(4 + 6 * n) };
+}
+
+// ------------------------------------------------------------------ drawing
+const cv = $("cv"), ctx = cv.getContext("2d");
+const mk = () => { const c = document.createElement("canvas"); c.width = c.height = S; return c; };
+const L = { frame: mk(), others: mk(), ref: mk(), focal: mk() };
+function paintFrame(gray) {
+  const c = L.frame.getContext("2d"), id = c.createImageData(S, S);
+  for (let p = 0; p < S * S; p++) { const v = gray[p]; id.data[4 * p] = id.data[4 * p + 1] = id.data[4 * p + 2] = v; id.data[4 * p + 3] = 255; }
+  c.putImageData(id, 0, 0);
+}
+function paintContours(canvas, lab, col) {                 // 1 px outline of each label, as napari's contour = 1
+  const c = canvas.getContext("2d"), id = c.createImageData(S, S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const p = y * S + x, l = lab[p]; if (!l) continue;
+    if ((x > 0 && lab[p - 1] !== l) || (x < S - 1 && lab[p + 1] !== l) || (y > 0 && lab[p - S] !== l) || (y < S - 1 && lab[p + S] !== l)) {
+      id.data[4 * p] = col[0]; id.data[4 * p + 1] = col[1]; id.data[4 * p + 2] = col[2]; id.data[4 * p + 3] = 255;
+    }
+  }
+  c.putImageData(id, 0, 0);
+}
+function paintFocal() {
+  const c = L.focal.getContext("2d"), id = c.createImageData(S, S);
+  for (let p = 0; p < S * S; p++) { const l = work ? work[p] : 0; if (l) { const [r, g, b] = labelRGB(l); id.data[4 * p] = r; id.data[4 * p + 1] = g; id.data[4 * p + 2] = b; id.data[4 * p + 3] = 255; } }
+  c.putImageData(id, 0, 0);
+}
+function fitView() {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  view.fit = view.k = Math.max(0.1, Math.min(w, h) / S * 0.98);
+  view.tx = (w - S * view.k) / 2; view.ty = (h - S * view.k) / 2; view.fitted = true;
+}
+function draw() {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, w, h);
+  if (!cur) return;
+  ctx.imageSmoothingEnabled = false;
+  ctx.save(); ctx.translate(view.tx, view.ty); ctx.scale(view.k, view.k);
+  ctx.drawImage(L.frame, 0, 0);
+  ctx.globalAlpha = 0.55; ctx.drawImage(L.others, 0, 0);
+  ctx.globalAlpha = 0.6; ctx.drawImage(L.ref, 0, 0);
+  ctx.globalAlpha = st.opacity; ctx.drawImage(L.focal, 0, 0);
+  ctx.restore();
+  if (mouse && st.mode && st.tool !== "pan" && !space) {   // the brush, as napari's circle cursor
+    ctx.beginPath(); ctx.arc(mouse.x, mouse.y, Math.max(1, st.brush / 2 * view.k), 0, 2 * Math.PI);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.stroke();
+  }
+}
+
+// ------------------------------------------------------------------ what is on screen
+function header() {
+  const el = $("header");
+  if (i >= N) {
+    const c = counts(), list = Object.entries(c).filter(([, n]) => n).map(([k, n]) => k + " " + n).join(", ");
+    el.innerHTML = `<b>All ${N} items are answered. Thank you.</b> &nbsp; Backspace goes back to change an answer, Q saves the file again.<br>${list}. ` +
+      `Please send this file back: <b>${fileName()}</b> (saved to your Downloads folder).`;
+    return;
+  }
+  const before = answered.get(cur.id);
+  let line2 = st.note || (st.mode ? HINTS[st.mode] : "");
+  if (!line2 && before) line2 = `You answered this one before: ${before}. Press a key to change it.`;
+  const look = { "-1": "showing the frame BEFORE", "0": "", "1": "showing the frame AFTER" }[st.peek];
+  if (look) line2 = `<i>${look}; the outlines are those of the judged frame.</i> &nbsp; ${line2}`;
+  el.innerHTML = `<b>Item ${i + 1} / ${N}</b> &nbsp;|&nbsp; ${KEY_LINE}<br>${line2 || "&nbsp;"}`;
+  document.title = `Defect outline review: item ${i + 1} / ${N}`;
+}
+function sync() {
+  $("tPan").classList.toggle("on", st.tool === "pan"); $("tPaint").classList.toggle("on", st.tool === "paint"); $("tErase").classList.toggle("on", st.tool === "erase");
+  $("opacity").value = st.opacity; $("opVal").textContent = st.opacity.toFixed(2);
+  $("lblNum").textContent = st.label; $("lblSw").style.background = labelHex(st.label);
+  $("brush").value = st.brush; $("brushVal").textContent = st.brush;
+  cv.style.cursor = st.mode && st.tool !== "pan" ? "crosshair" : "grab";
+}
+function say(text) { st.note = text; header(); }
+function showItem() {
+  Object.assign(st, { mode: null, tool: "pan", label: 1, opacity: 0.4, peek: 0, note: "" });
+  undo = []; redo = [];
+  if (i >= N) { cur = work = null; header(); sync(); draw(); return; }
+  cur = items[i]; work = Uint8Array.from(cur.focal);
+  paintFrame(cur.frames[1]); paintContours(L.others, cur.others, WHITE); paintContours(L.ref, cur.ref, BLUE); paintFocal();
+  fitView(); header(); sync(); draw(); t0 = performance.now();
+}
+
+// ------------------------------------------------------------------ answers
+const pad = n => String(n).padStart(4, "0");
+const isoNow = () => new Date().toISOString().slice(0, 19) + "+00:00";
+const slug = s => s.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+|[._]+$/g, "") || "reviewer";
+const fileName = () => `results_${slug(reviewer)}.zip`;
+function counts() {
+  const c = { accept: 0, delete: 0, edit: 0, split: 0, add: 0, unsure: 0 };
+  answered.forEach(a => { c[a]++; }); return c;
+}
+function record(action, mask) {
+  const id = cur.id; let mp = "";
+  if (PAINT_ACTIONS.has(action)) { let k = 1; while (masks[`masks/item_${pad(id)}_${k}.npy`]) k++; mp = `masks/item_${pad(id)}_${k}.npy`; masks[mp] = Uint8Array.from(mask); }
+  rows.push({ item_id: id, action, timestamp: isoNow(), seconds: Math.round((performance.now() - t0) / 100) / 10, reviewer, mask_path: mp, list_hash: PACK.list_hash });
+  answered.set(id, action); persist();
+}
+function answer(action, mask) {
+  record(action, mask); i++; showItem();
+  if (i >= N) quit();                                       // the last answer: save the file for sending, as correct.py does
+}
+function press(action) {
+  if (i >= N) return;
+  if (PAINT_ACTIONS.has(action)) startPainting(action); else answer(action);
+}
+function startPainting(action) {
+  if (st.peek) { st.peek = 0; paintFrame(cur.frames[1]); }
+  if (action === st.mode) return;
+  if (st.mode === null) st.opacity = 0.5;
+  st.mode = action; st.note = ""; st.tool = "paint";
+  let used = 0; for (const v of work) if (v > used) used = v;
+  st.label = action === "edit" ? 1 : (st.label >= 2 && st.label > used ? st.label : Math.max(used, 1) + 1);
+  header(); sync(); draw();
+}
+function nextLabel() {
+  if (!st.mode) return;
+  let used = 0; for (const v of work) if (v > used) used = v;
+  if (st.label <= used) st.label = Math.min(used + 1, 255);
+  sync();
+}
+function toggleErase() { if (st.mode) { st.tool = st.tool === "erase" ? "paint" : "erase"; sync(); draw(); } }
+function setBrush(n) { st.brush = Math.min(40, Math.max(1, n)); sync(); draw(); }
+function finish() {
+  if (!st.mode || i >= N) return;
+  const problem = checkMask(st.mode, work);
+  if (problem) { say(problem); return; }
+  answer(st.mode, work);
+}
+function restart() { if (st.mode) showItem(); }
+function back() { i = Math.max(0, i - 1); showItem(); }
+function look(step) {
+  if (i >= N) return;
+  const peek = Math.min(Math.max(st.peek + step, -1), 1);
+  if (!cur.has[1 + peek]) { say("There is no frame there (the start or end of the video)."); return; }
+  st.peek = peek; st.note = ""; paintFrame(cur.frames[1 + peek]); header(); draw();
+}
+
+// ------------------------------------------------------------------ keeping the answers in the browser
+const rle = a => { const o = []; let v = a[0], n = 1; for (let k = 1; k < a.length; k++) { if (a[k] === v) n++; else { o.push(v, n); v = a[k]; n = 1; } } o.push(v, n); return o; };
+const unrle = o => { const a = new Uint8Array(S * S); let p = 0; for (let k = 0; k < o.length; k += 2) { a.fill(o[k], p, p + o[k + 1]); p += o[k + 1]; } return a; };
+function persist() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ v: 1, reviewer, rows, masks: Object.fromEntries(Object.entries(masks).map(([k, v]) => [k, rle(v)])) }));
+    storageOK = true; $("msg").textContent = "Your answers are kept in this browser. Press Q to save a file to send back.";
+  } catch (e) { storageOK = false; $("msg").textContent = "This browser would not keep your answers between visits. Press Q now and then to save the file."; }
+}
+function loadSaved() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) || "null");
+    if (s && s.v === 1 && Array.isArray(s.rows)) return s;
+  } catch (e) { /* storage blocked or damaged: start fresh */ }
+  return null;
+}
+
+// ------------------------------------------------------------------ the file that goes back: a zip of manifest.json, answers.csv and the masks (.npy)
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = 0xFFFFFFFF; for (let k = 0; k < b.length; k++) c = CRC[(c ^ b[k]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function zip(files) {                                       // "stored" entries (no compression): the file is a few kilobytes
+  const enc = new TextEncoder(), parts = [], central = [], d = new Date();
+  const dosT = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dosD = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = f.data, crc = crc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(10, dosT, true); lh.setUint16(12, dosD, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(lh.buffer), name, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(12, dosT, true); ch.setUint16(14, dosD, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    off += 30 + name.length + data.length;
+  }
+  const size = central.reduce((a, c) => a + c.length, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, size, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: "application/zip" });
+}
+function npy(u8, h, w) {                                    // a numpy .npy file of a uint8 array (numpy.load reads it)
+  const hdr = `{'descr': '|u1', 'fortran_order': False, 'shape': (${h}, ${w}), }`, padLen = (64 - ((10 + hdr.length + 1) % 64)) % 64;
+  const text = new TextEncoder().encode(hdr + " ".repeat(padLen) + "\n"), out = new Uint8Array(10 + text.length + u8.length);
+  out.set([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0, text.length & 255, text.length >> 8]); out.set(text, 10); out.set(u8, 10 + text.length);
+  return out;
+}
+const csvCell = v => { const s = String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+function buildZip() {
+  const mine = rows.filter(r => r.reviewer === reviewer), final = new Map();
+  mine.forEach(r => final.set(r.item_id, r.action));
+  const c = { accept: 0, delete: 0, edit: 0, split: 0, add: 0, unsure: 0 }; final.forEach(a => { c[a]++; });
+  const paths = [...new Set(mine.map(r => r.mask_path).filter(Boolean))].sort();
+  const manifest = { format: "defect-review-results/1", reviewer, list_hash: PACK.list_hash, created_utc: isoNow(), n_items: N, n_answered: final.size,
+    complete: final.size === N, n_rows: mine.length, counts: c, missing_masks: [], tool: "defect_review.html", pack_created_utc: PACK.created_utc, git: { commit: PACK.git_commit } };
+  const enc = new TextEncoder();
+  const csv = [COLUMNS.join(","), ...mine.map(r => COLUMNS.map(k => csvCell(r[k])).join(","))].join("\n") + "\n";
+  return zip([{ name: "manifest.json", data: enc.encode(JSON.stringify(manifest, null, 2)) }, { name: "answers.csv", data: enc.encode(csv) },
+              ...paths.map(p => ({ name: p, data: npy(masks[p], S, S) }))]);
+}
+function quit() {                                           // Q: save the file to send back
+  if (!answered.size) { say("Nothing to save yet: answer at least one item first."); return; }
+  const url = URL.createObjectURL(buildZip()), a = document.createElement("a");
+  a.href = url; a.download = fileName(); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  showCard(`<h2>Your answers are saved</h2><p>${answered.size} of ${N} items answered.</p>
+    <p><b>Please send this file back:</b> <kbd>${fileName()}</kbd><br><span class="small">It was saved to your browser's Downloads folder (or where you chose). If the name ends in (1) or (2), send the newest one. If your browser asks whether to allow downloads from this page, choose Allow.</span></p>
+    <p class="small">You can close this tab now. If you open this page again in the same browser you carry on where you stopped${storageOK ? "" : " (this browser did not keep your answers, so please finish in one go, or send the file and start again later)"}.</p>
+    <button class="go" id="ok">OK</button>`, () => {});
+  $("ok").onclick = closeCard;
+}
+
+// ------------------------------------------------------------------ the first screen, help and messages (a card over the page)
+const HELP = `
+<h3>What you see</h3>
+<p>A 96 &times; 96 pixel piece of one frame of a TEM video, blown up. Dark spots are candidate defects. An automatic program drew an outline on something here; you say whether the outline is right.</p>
+<table>
+<tr><td><span class="sw" style="background:#ff7a2e"></span></td><td><b>Orange</b> (see-through): the outline you are judging. The only thing you can paint on.</td></tr>
+<tr><td><span class="sw" style="background:#f4f4f4;opacity:.7"></span></td><td><b>White</b> thin lines: other things the program found in this frame.</td></tr>
+<tr><td><span class="sw" style="background:#2f8cff"></span></td><td><b>Blue</b> lines: what a stricter setting of the program found. Both are for orientation only; ignore them if they confuse you.</td></tr>
+</table>
+<p><kbd>,</kbd> and <kbd>.</kbd> show the frame before and the frame after (the outlines stay put). Use them to tell a real defect from noise in this one frame. Scroll wheel zooms, dragging moves the picture, the house button fits it to the window.</p>
+<h3>Keys</h3>
+<p class="small">One key per answer. It is saved at once and you move to the next picture.</p>
+<table>
+<tr><td><kbd>A</kbd></td><td>The orange outline is right.</td></tr>
+<tr><td><kbd>D</kbd></td><td>It is not a defect (noise, texture, an artifact).</td></tr>
+<tr><td><kbd>U</kbd></td><td>I cannot tell.</td></tr>
+<tr><td><kbd>E</kbd></td><td>Right defect, wrong outline. Paint the right outline, then press <kbd>Enter</kbd>.</td></tr>
+<tr><td><kbd>S</kbd></td><td>It is really two or more defects. Paint each one with its own colour, then <kbd>Enter</kbd>.</td></tr>
+<tr><td><kbd>M</kbd></td><td>The orange outline is fine, but a defect next to it has no outline. Paint that defect, then <kbd>Enter</kbd>.</td></tr>
+<tr><td><kbd>Backspace</kbd></td><td>Go back one picture and answer it again (the new answer replaces the old one).</td></tr>
+<tr><td><kbd>Q</kbd></td><td>Save the results file (see the end).</td></tr>
+</table>
+<p>While painting (after E, S or M): the left mouse button paints. <kbd>X</kbd> switches between paint and erase. <kbd>[</kbd> and <kbd>]</kbd> change the brush size. <kbd>N</kbd> picks a fresh colour (for another defect). <kbd>Enter</kbd> saves the painting as your answer, <kbd>Esc</kbd> throws it away. Pressing <kbd>A</kbd>, <kbd>D</kbd> or <kbd>U</kbd> instead answers without the painting. Hold <kbd>Space</kbd> and drag to move the picture while painting. <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Z</kbd> undoes a stroke.</p>
+<h3>When you are done</h3>
+<p>Press <kbd>Q</kbd> (or the &ldquo;Save results file&rdquo; button). The browser saves one file, <b>results_&lt;your name&gt;.zip</b>, to its Downloads folder. <b>Send that one file back</b> by e-mail or any file share; it is a few kilobytes. You do not have to finish: send it at any point and carry on later. The next file holds everything you have answered so far. It contains only your answers, nothing about how the pictures were chosen, and nothing in this page is sent anywhere.</p>`;
+let onClose = null;
+function showCard(html, closed) { $("card").innerHTML = html; $("overlay").classList.add("open"); overlayOpen = true; onClose = closed || null; $("card").scrollTop = 0; }
+function closeCard() { $("overlay").classList.remove("open"); overlayOpen = false; if (onClose) { const f = onClose; onClose = null; f(); } }
+function showHelp() { showCard(`<h2>How to review</h2>${HELP}<button class="go" id="ok">Close</button>`); $("ok").onclick = closeCard; }
+function showWelcome(saved) {
+  const done = saved ? new Set(saved.rows.map(r => r.item_id)).size : 0;
+  showCard(`<h2>Defect outline review</h2>
+    <p>${N} small pictures, one at a time. For each, say whether the orange outline is right. A few seconds each. ${done ? `<b>You have answered ${done} of ${N}; this continues where you stopped.</b>` : ""}</p>
+    <p>Your name: <input type="text" id="name" autocomplete="name" value="${(saved && saved.reviewer || "").replace(/"/g, "&quot;")}"></p>
+    <button class="go" id="start">${done ? "Continue" : "Start"}</button>
+    ${HELP}<button class="go" id="start2">${done ? "Continue" : "Start"}</button>`);
+  const go = () => { const v = $("name").value.trim(); if (!v) { $("name").focus(); return; } reviewer = v; onClose = null; beginReview(); closeCard(); };
+  $("start").onclick = $("start2").onclick = go;
+  $("name").addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  $("name").focus();
+}
+function beginReview() {
+  started = true; persist();
+  let k = 0; while (k < N && answered.has(items[k].id)) k++;
+  i = k; showItem();
+}
+
+// ------------------------------------------------------------------ mouse and keys
+const posOf = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+const dataPos = p => ({ x: Math.floor((p.x - view.tx) / view.k), y: Math.floor((p.y - view.ty) / view.k) });
+function stamp(cx, cy) {
+  const v = st.tool === "erase" ? 0 : st.label, r = st.brush / 2, R = Math.ceil(r); let ch = false;
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+    if (dx * dx + dy * dy > r * r + 1e-6) continue;
+    const x = cx + dx, y = cy + dy; if (x < 0 || y < 0 || x >= S || y >= S) continue;
+    const p = y * S + x; if (work[p] !== v) { work[p] = v; ch = true; }
+  }
+  return ch;
+}
+function stroke(a, b) {                                     // every pixel on the line, so a fast drag leaves no gaps
+  let x = a.x, y = a.y; const dx = Math.abs(b.x - x), dy = Math.abs(b.y - y), sx = x < b.x ? 1 : -1, sy = y < b.y ? 1 : -1; let err = dx - dy, ch = false;
+  for (let guard = 0; guard < 4000; guard++) {
+    ch = stamp(x, y) || ch; if (x === b.x && y === b.y) break;
+    const e2 = 2 * err; if (e2 > -dy) { err -= dy; x += sx; } if (e2 < dx) { err += dx; y += sy; }
+  }
+  return ch;
+}
+cv.addEventListener("pointerdown", e => {
+  if (!cur || overlayOpen) return;
+  cv.setPointerCapture(e.pointerId); const p = posOf(e);
+  if (e.button === 1 || e.button === 2 || space || st.tool === "pan" || !st.mode) { drag = { type: "pan", x: p.x, y: p.y }; cv.style.cursor = "grabbing"; return; }
+  if (e.button !== 0) return;
+  undo.push(Uint8Array.from(work)); if (undo.length > 60) undo.shift(); redo = [];
+  const d = dataPos(p); drag = { type: "paint", last: d, changed: false }; drag.changed = stamp(d.x, d.y); paintFocal(); draw();
+});
+cv.addEventListener("pointermove", e => {
+  const p = posOf(e); mouse = p;
+  if (drag && drag.type === "pan") { view.tx += p.x - drag.x; view.ty += p.y - drag.y; drag.x = p.x; drag.y = p.y; view.fitted = false; }
+  else if (drag && drag.type === "paint") { const d = dataPos(p); drag.changed = stroke(drag.last, d) || drag.changed; drag.last = d; paintFocal(); }
+  draw();
+});
+const endDrag = () => { if (drag && drag.type === "paint" && !drag.changed) undo.pop(); drag = null; sync(); };
+cv.addEventListener("pointerup", endDrag); cv.addEventListener("pointercancel", endDrag);
+cv.addEventListener("pointerleave", () => { mouse = null; draw(); });
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("wheel", e => {
+  e.preventDefault(); if (!cur) return;
+  const p = posOf(e), k2 = Math.min(view.fit * 25, Math.max(view.fit * 0.5, view.k * Math.exp(-e.deltaY * 0.0015))), s = k2 / view.k;
+  view.tx = p.x - (p.x - view.tx) * s; view.ty = p.y - (p.y - view.ty) * s; view.k = k2; view.fitted = false; draw();
+}, { passive: false });
+const doUndo = () => { if (undo.length && work) { redo.push(Uint8Array.from(work)); work = undo.pop(); paintFocal(); draw(); } };
+const doRedo = () => { if (redo.length && work) { undo.push(Uint8Array.from(work)); work = redo.pop(); paintFocal(); draw(); } };
+
+document.addEventListener("keydown", e => {
+  if (overlayOpen || !started) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === "Space") { space = true; e.preventDefault(); return; }
+  if (e.code === "BracketLeft") { setBrush(st.brush - 1); e.preventDefault(); return; }
+  if (e.code === "BracketRight") { setBrush(st.brush + 1); e.preventDefault(); return; }
+  if (e.repeat) { e.preventDefault(); return; }             // a held key must not answer item after item
+  let handled = true;
+  if (e.code === "Comma") look(-1); else if (e.code === "Period") look(1);
+  else if (Object.hasOwn(ACTIONS, k)) press(ACTIONS[k]);
+  else if (k === "n") nextLabel(); else if (k === "x") toggleErase(); else if (k === "q") quit();
+  else if (k === "Enter") finish(); else if (k === "Escape") restart(); else if (k === "Backspace") back();
+  else handled = false;
+  if (handled) e.preventDefault();
+});
+document.addEventListener("keyup", e => { if (e.code === "Space") { space = false; draw(); } });
+// the canvas changes size when the window does and when the header grows a line (the hint under the keys): refit unless the reviewer zoomed or moved it
+new ResizeObserver(() => { if (cur && view.fitted) fitView(); draw(); }).observe($("viewport"));
+window.__review = { view, st };                              // read by the tests only
+
+const tool = name => () => {                                // the tool buttons: painting without E means E
+  if (!cur) return;
+  if (name === "pan") st.tool = "pan"; else { if (!st.mode) startPainting("edit"); st.tool = name; }
+  sync(); draw();
+};
+$("tPan").onclick = tool("pan"); $("tPaint").onclick = tool("paint"); $("tErase").onclick = tool("erase");
+$("tReset").onclick = () => { if (cur) { fitView(); draw(); } };
+$("opacity").oninput = e => { st.opacity = parseFloat(e.target.value); sync(); draw(); };
+$("brush").oninput = e => setBrush(parseInt(e.target.value, 10));
+$("lblNew").onclick = nextLabel;
+$("lblUp").onclick = () => { if (st.mode) { st.label = Math.min(255, st.label + 1); sync(); } };
+$("lblDn").onclick = () => { if (st.mode) { st.label = Math.max(1, st.label - 1); sync(); } };
+$("saveBtn").onclick = quit; $("helpBtn").onclick = showHelp;
+for (const b of document.querySelectorAll("button")) b.addEventListener("mouseup", () => b.blur());
+
+// ------------------------------------------------------------------ start
+(async () => {
+  if (typeof DecompressionStream === "undefined") { $("header").textContent = "This browser is too old for this page. Please use a current Chrome, Edge, Firefox or Safari."; return; }
+  items = await Promise.all(PACK.items.map(async it => parseItem(await inflate(b64ToBytes(it.blob)), it.item_id)));
+  const saved = loadSaved();
+  if (saved) { rows = saved.rows; masks = Object.fromEntries(Object.entries(saved.masks || {}).map(([k, v]) => [k, unrle(v)])); rows.forEach(r => answered.set(r.item_id, r.action)); }
+  $("header").innerHTML = "&nbsp;"; $("msg").textContent = "Ready"; sync(); draw();
+  showWelcome(saved);
+})();
+})();
+</script>
+</body>
+</html>

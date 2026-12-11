@@ -1,0 +1,27 @@
+# Full field of view (y 10-1024, x 0-1002: the stage-0 never-padded region), frames 8 to 2366, detection cutoff threshold_snr 2.0.
+# Output goes to data/poc/movie2_192k_224k_fullfov/ (the 500x500 ROI results in data/poc/movie2_192k_224k/ are not touched). The stabilized stack is the
+# same file, reached through symlinks named movie2_192k_224k_fullfov in data/interim/stabilized/. S1 needs boundaries drawn on this ROI:
+#   python scripts/draw_ignore.py --config configs/poc_fullfov_thr2.yaml
+clip_id: movie2_192k_224k_fullfov
+paths: {data_root: data}
+units: {nm_per_px: 1.0, s_per_frame: 1.0}
+roi: {y0: 10, y1: 1024, x0: 0, x1: 1002, t0: 8, t1: 2366}
+memory: {min_available_gib: 2.0}
+s0:
+  residual_blocks: [2, 2]
+ignore: {gb_width_px: 10, mean_frames: 50}
+detect:
+  bg_sigma_px: 30
+  min_sigma: 1.0
+  max_sigma: 6.0
+  threshold_snr: 2.0
+  local_radius_px: 16
+  half_depth: 0.5
+  min_area_px: 6
+  max_area_px: null
+  max_elongation: null
+  small: {bg_sigma_px: 8, denoise_sigma_px: 0.7, max_sigma: 4.0}
+  bright_min_gl: 100
+  reliable_min_gl: 120
+track: {iou_min: 0.1, search_range_px: 5, max_gap: 3, k_persist: 3, event_overlap_min: 0.5}
+features: {min_len: 10}

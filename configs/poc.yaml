@@ -1,0 +1,89 @@
+# POC_PLAN.md configuration. Stages S1-S3 read their section from here; S0 uses clip_id, paths, roi and s0.
+# The stages run on a region of interest of the already-stabilized dev clip (data/interim/stabilized/<id>.tif),
+# so everything downstream is in ROI-local pixels: stack frame k = source frame t0 + k, ROI pixel (y, x) =
+# source pixel (y0 + y, x0 + x). Both offsets are recorded in the S0 sidecar.
+
+clip_id: movie2_192k_224k
+paths:
+  data_root: data        # relative to the repo root; stage output goes to <data_root>/poc/<clip_id>/S<n>_<name>/
+
+# PLACEHOLDERS. nm_per_px and s_per_frame are unknown (data/raw/<clip_id>/meta.yaml has null for both). Until
+# meta.yaml has real values, the POC uses these, so lengths in "nm" are really px and times in "s" are really
+# frames. Every sidecar that uses them records `placeholder: true`. A value in meta.yaml always wins.
+units: {nm_per_px: 1.0, s_per_frame: 1.0}
+
+# 500x500 at y 125-624, x 375-874 of the stabilized clip (chosen by the project owner; half-open [y0, y1) x [x0, x1)), inside the
+# never-padded region (stage-0 valid_region [y0,y1,x0,x1] = [10, 1024, 0, 1002]), frames 8-199 (half-open [t0, t1), 0-based).
+# t0 = 8, not 0: stage 0 leaves a registration transient in frames 1-7 (consecutive residual up to 1.09 px; from frame 8 on,
+# max 0.076 px). The earlier ROI was y 261-772, x 245-756 (512x512, centred in the never-padded region); the boundary lines
+# drawn on it are carried over by scripts/draw_ignore.py (shifted by the difference of the origins).
+roi: {y0: 125, y1: 625, x0: 375, x1: 875, t0: 8, t1: 200}
+
+memory: {min_available_gib: 2.0}   # MemoryGuard floor, as in default.yaml
+
+# S0 only measures: leftover drift after stabilization, on the ROI crop as written.
+s0: {residual_blocks: [2, 2]}      # grid for the non-uniform-drift check (250 px blocks on a 500 px ROI)
+
+# Starting parameters from POC_PLAN.md, used by later stages. Not tuned.
+ignore: {gb_width_px: 10,    # total width of the ignore band, centred on the drawn line (half-width = gb_width_px / 2)
+         mean_frames: 50}    # scripts/draw_ignore.py shows the mean of this many first ROI frames
+# S2 reuses the M1/M2 chain (src/defects/{preprocess,detect,segment,filters}.py) twice per frame and merges the results
+# (see src/defects/poc/s2_outlines.py). Whatever is not set here comes from configs/default.yaml, where it was chosen on this
+# clip: detect.num_sigma / min_distance_px / merge_radius_px / snap_radius_px;
+# filters.max_len_px 60 (moot while max_elongation is null). filters.min_snr is set equal to threshold_snr and detect.min_seed_depth to 0.75 * threshold_snr.
+#
+# Shape limits: none. max_area_px and max_elongation are null (no limit on an outline's area, elongation or length; they were 2000 and 4.0
+# with a 60 px major axis, which dropped extended band-like outlines as `band`). Only min_area_px 6 stays, a floor on size.
+# Current settings (chosen by the project owner, not by the control below): threshold_snr 1.5 (was 2.0), bright_min_gl 100 (it was 110; switching the cut off, 0,
+# was tried and put back: the mirror test showed the finds below ~100 gl are mostly texture, see below), and the local level and
+# bumpiness that z is divided by are taken over a circle of radius local_radius_px (16) around each pixel (preprocess.disk_center_scale)
+# instead of M1's 32 px block grid. Every number below was measured BEFORE this change, with threshold 3.0, the 32 px blocks and the 110 gl
+# cut; rerun `python scripts/poc_s2_control.py` to refresh them.
+#
+# Large pass: bg_sigma_px 30, M1's denoise (1 px), LoG sigma min_sigma-max_sigma. Small pass (`small`): the same chain with a
+# smaller background sigma, lighter denoise and smaller LoG scales, for defects a few px across. With a 30 px background the
+# local sigma z is divided by is ~18 gl (texture at all scales; pixel noise is <= 7.3 gl) against a median dot contrast of
+# 32 gl, so only a fifth of the visible dots reach z 3. Measured by scripts/poc_s2_control.py (+z = dark compact spots found,
+# -z = the same chain on the inverted frame, a label-free noise proxy), bright part (>= 120 gl), threshold 3.0, per frame:
+# large pass 33 +z / 8 -z, small pass 84 +z / 23 -z; at threshold 4.0 the large pass finds only ~6 +z. "Visible dots" = compact
+# peaks with >= 25 gl contrast in the bright part on frame 0: 331 (101 above 50 gl, 111 at 35-50, 119 at 25-35). Found at
+# threshold 3.0 by the large pass 52 (49 of the strong ones, almost none of the others), by the small pass 112 (68 / 33 / 11
+# by those classes). Small pass at 2.5: 174 found at -z/+z 0.50 (145 +z / 72 -z per frame); at 2.0: 260 found at 0.78, and
+# the outlines are mostly faint texture. 3.0 keeps the ratio at 0.28 (M2's value on this clip); to trade precision for recall
+# set threshold_snr 2.5 and rerun `--from S2`.
+#
+# Brightness: a region whose static background (time-mean of the ROI frames, smoothed at bg_sigma_px) is below bright_min_gl is
+# rejected as "dim"; below reliable_min_gl it is tagged brightness_class "marginal". Negative control by local background
+# (large pass, threshold 3.0, per 1000 px of area, +z density / -z density): < 80 gl 0.01/0.14 ... 100-110 gl 0.03/0.26,
+# 110-120 gl 0.09/0.15, 120-130 gl 0.15/0.02, 130-145 gl 0.25/0.06, > 145 gl 0.29/0.09; small pass: 100-110 gl 0.09/0.26,
+# 110-120 gl 0.21/0.18, 120-130 gl 0.36/0.13, 130-145 gl 0.66/0.14, > 145 gl 0.73/0.23. Below ~110 gl -z beats +z (detections
+# there are more likely structure than defects); 110-120 gl is about even; above 120 gl +z is 3-5 times -z. The cut was 120
+# (44% of the ROI excluded); 110 excludes 31%.
+detect: {bg_sigma_px: 30, min_sigma: 1.0, max_sigma: 6.0, threshold_snr: 1.5, local_radius_px: 16, half_depth: 0.5,
+         min_area_px: 6, max_area_px: null, max_elongation: null,
+         small: {bg_sigma_px: 8, denoise_sigma_px: 0.7, max_sigma: 4.0},
+         bright_min_gl: 100, reliable_min_gl: 120}
+# S3: iou_min / search_range_px / max_gap / k_persist are the plan's starting values. event_overlap_min is new: regions at t and
+# t+1 are joined in the merge / split graph if the smaller one is at least this fraction inside the other.
+track:  {iou_min: 0.1, search_range_px: 5, max_gap: 3, k_persist: 3, event_overlap_min: 0.5}
+# min_len is the plan's starting value: a track that lasts at least this many frames gets a colour of its own in the overlay (shorter ones are
+# grey) and is what the spot check samples. S3 records the count of such tracks. (The section is called `features` because the plan's S4 used it.)
+features: {min_len: 10}
+
+# STABILITY_PLAN.md: run the S2 detector at two cutoffs (detect.threshold_snr = each of `thresholds`; nothing else differs), compare the
+# outlines defect by defect, score how unstable each 1.5 outline is, and pick a review list. These are settings of that analysis, not of a
+# pipeline stage, so the app does not show them (params.NOT_EDITABLE_SECTIONS).
+#   frames            source frames [first, last) analysed (null: the whole ROI range). 8-48 is the development range.
+#   iou_min           two outlines count as the same defect only above this IoU.
+#   contrast_zero_at  peak z at which the `contrast` measure reaches 0; it is 1 at the lower cutoff (a detection that only just passes).
+#   weights           score = missing * w1 + (pieces >= 2) * w2 + outline_change * w3 + contrast * w4
+#   review            list size, at most max_per_tile items per tile_px square within any window_frames consecutive frames, at most
+#                     max_per_track per S3 track (both apply to the ranked items), random_fraction of the list drawn at random from all
+#                     detections, seed for every random choice, crop_px for the correction program's crop.
+stability:
+  thresholds: [1.5, 2.0]
+  frames: [8, 48]
+  iou_min: 0.1
+  contrast_zero_at: 4.0
+  weights: {missing: 1.0, pieces: 0.8, outline_change: 0.6, contrast: 0.3}
+  review: {n_items: 100, tile_px: 128, window_frames: 20, max_per_tile: 3, max_per_track: 2, random_fraction: 0.1, seed: 0, crop_px: 96}

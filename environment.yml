@@ -1,0 +1,38 @@
+name: defects
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - numpy
+  - scipy
+  - scikit-image
+  - tifffile
+  - zarr
+  - pandas
+  - pyarrow
+  - pyyaml
+  - networkx
+  - trackpy
+  - motmetrics
+  - matplotlib
+  - pytest
+  # Qt 6's xcb plugin (napari under WSLg) needs these; scripts/draw_ignore.py loads them from this env's lib/
+  - xcb-util
+  - xcb-util-cursor
+  - xcb-util-image
+  - xcb-util-keysyms
+  - xcb-util-renderutil
+  - xcb-util-wm
+  - pip
+  - pip:
+      # opencv: same package the stabilization scripts already require
+      - opencv-python-headless
+      # GUI; may instead run on the Windows side and read files via \\wsl$\
+      - napari[all]
+      # the app (scripts/defect_app.py) reaches Qt through qtpy, which napari[all] already installs; it uses whichever binding the env has (PyQt6 here)
+      - qtpy
+      # H.264 .mp4 writer for scripts/stabilize_to_mp4.py (a self-contained ffmpeg binary; OpenCV here has no software H.264 encoder)
+      - imageio-ffmpeg
+      # tests of the browser review tool (tests/test_review_html.py); skipped without a browser. Once: `playwright install chromium firefox`
+      - playwright
